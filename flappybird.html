@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Flappy Bird - Basit Klon</title>
+  <style>
+    :root{
+      --bg1:#70c5ce;
+      --bg2:#a0e9ff;
+      --ground:#d3a35a;
+      --pipe:#2ecc71;
+      --bird:#ffdd57;
+      --text:#08324a;
+    }
+    html,body{height:100%;margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,"Helvetica Neue",Arial;}
+    body{
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      background:linear-gradient(180deg,var(--bg1),var(--bg2));
+      user-select:none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .wrap{width:100%;max-width:480px;padding:16px;box-sizing:border-box;}
+    canvas{display:block;width:100%;height:auto;background:transparent;border-radius:12px;box-shadow:0 6px 18px rgba(2,22,36,0.18);}
+    .hint{color:var(--text);text-align:center;margin-top:10px;font-size:14px;}
+    a.small{color:inherit;font-weight:600;text-decoration:none;}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <canvas id="game"></canvas>
+    <div class="hint">Tıklayın/dokunun veya boşluk tuşuna basın → Zıpla. Enter → Yeniden başlat.</div>
+  </div>
+
+<script>
+(() => {
+  // Canvas & sizing
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+
+  function resizeCanvas(){
+    const maxW = 480;
+    const margin = 32;
+    const w = Math.min(maxW, window.innerWidth - margin);
+    const h = Math.round(w * 1.2);
+    canvas.width = Math.max(320, w);
+    canvas.height = Math.max(420, h);
+  }
+  window.addEventListener('resize', resizeCanvas);
+  resizeCanvas();
+
+  // Game constants
+  const gravity = 0.5;
+  const flapPower = -8.5;
+  const pipeSpeed = 2.6;
+  const pipeGapRatio = 0.36; // gap size relative to height
+  const pipeSpacing = 160; // horizontal distance between pipes
+  const pipeWidth = 56;
+  const birdRadius = 14;
+  const groundHeight = 48;
+
+  // Game state
+  let bird = {};
+  let pipes = [];
+  let frameCount = 0;
+  let score = 0;
+  let highScore = parseInt(localStorage.getItem('flappy_high')||'0', 10) || 0;
+  let running = false;
+  let gameOver = false;
+
+  function reset(){
+    bird = {
+      x: Math.round(canvas.width * 0.22),
+      y: Math.round(canvas.height * 0.45),
+      vy: 0,
+      angle: 0
+    };
+    pipes = [];
+    frameCount = 0;
+    score = 0;
+    running = false;
+    gameOver = false;
+  }
+
+  function start(){
+    reset();
+    running = true;
+    // create initial pipes
+    addPipe(canvas.width + 60);
+    addPipe(canvas.width + 60 + pipeSpacing);
+  }
+
+  function addPipe(x){
+    const h = canvas.height - groundHeight;
+    const gap = Math.max(90, Math.round(h * pipeGapRatio));
+    const minY = gap/2 + 40;
+    const maxY = h - gap/2 - 20;
+    const gapY = Math.round(minY + Math.random() * (maxY - minY));
+    pipes.push({x, gapY, width: pipeWidth, passed:false});
+  }
+
+  function flap(){
+    if (!running){
+      start();
+      bird.vy = flapPower;
+      return;
+    }
+    if (gameOver) return;
+    bird.vy = flapPower;
+  }
+
+  // Input
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'Space') { e.preventDefault(); flap(); }
+    if (e.code === 'Enter' && gameOver) { start(); }
+  });
+  window.addEventListener('mousedown', () => flap());
+  window.addEventListener('touchstart', (e) => { e.preventDefault(); flap(); }, {passive:false});
+
+  // Collision
+  function hitPipe(pipe){
+    const bx = bird.x;
+    const by = bird.y;
+    const r = birdRadius;
+    const inX = bx + r > pipe.x && bx - r < pipe.x + pipe.width;
+    const gapTop = pipe.gapY - Math.round((canvas.height - groundHeight) * pipeGapRatio / 2);
+    const gapBottom = pipe.gapY + Math.round((canvas.height - groundHeight) * pipeGapRatio / 2);
+    const hitY = (by - r < gapTop) || (by + r > gapBottom);
+    return inX && hitY;
+  }
+
+  function update(){
+    if (!running) return;
+    if (!gameOver){
+      frameCount++;
+      // Bird physics
+      bird.vy += gravity;
+      bird.y += bird.vy;
+      // Angle for simple tilt
+      bird.angle = Math.max(-0.6, Math.min(1.2, bird.vy / 10));
+
+      // Pipes move & spawn
+      const spawnInterval = Math.max(90, Math.round(pipeSpacing / pipeSpeed));
+      if (frameCount % spawnInterval === 0) addPipe(canvas.width + 20);
+      for (let i = pipes.length-1; i>=0; i--){
+        const p = pipes[i];
+        p.x -= pipeSpeed;
+        // score
+        if (!p.passed && p.x + p.width < bird.x - 1){
+          p.passed = true;
+          score++;
+          if (score > highScore){ highScore = score; localStorage.setItem('flappy_high', highScore); }
+        }
+        // remove offscreen
+        if (p.x + p.width < -20) pipes.splice(i,1);
+      }
+
+      // Collisions: pipes
+      for (const p of pipes){
+        if (hitPipe(p)) {
+          gameOver = true;
+          running = false;
+        }
+      }
+      // ground collision
+      if (bird.y + birdRadius > canvas.height - groundHeight){
+        bird.y = canvas.height - groundHeight - birdRadius;
+        gameOver = true;
+        running = false;
+      }
+      // ceiling clamp
+      if (bird.y - birdRadius < 0){
+        bird.y = birdRadius;
+        bird.vy = 0;
+      }
+    }
+  }
+
+  // Drawing
+  function draw(){
+    const w = canvas.width, h = canvas.height;
+    // background gradient
+    const g = ctx.createLinearGradient(0,0,0,h);
+    g.addColorStop(0, '#70c5ce'); g.addColorStop(1, '#a0e9ff');
+    ctx.fillStyle = g;
+    ctx.fillRect(0,0,w,h);
+
+    // clouds (simple)
+    ctx.fillStyle = 'rgba(255,255,255,0.6)';
+    drawCloud(w*0.12, h*0.12, 28);
+    drawCloud(w*0.6, h*0.18, 36);
+    drawCloud(w*0.8, h*0.08, 22);
+
+    // pipes
+    for (const p of pipes){
+      const gap = Math.round((h - groundHeight) * pipeGapRatio);
+      const gapTop = p.gapY - gap/2;
+      const gapBottom = p.gapY + gap/2;
+      ctx.fillStyle = '#2ecc71';
+      // top pipe
+      ctx.fillRect(Math.round(p.x), 0, p.width, gapTop);
+      // bottom pipe
+      ctx.fillRect(Math.round(p.x), gapBottom, p.width, h - gapBottom - groundHeight);
+      // pipe rims
+      ctx.fillStyle = '#249b4f';
+      ctx.fillRect(Math.round(p.x)-4, Math.max(0,gapTop-8), 4, Math.min(8,gapTop));
+      ctx.fillRect(Math.round(p.x)-4, gapBottom, 4, 8);
+    }
+
+    // ground
+    ctx.fillStyle = '#d3a35a';
+    ctx.fillRect(0, h - groundHeight, w, groundHeight);
+    // ground pattern
+    ctx.fillStyle = 'rgba(0,0,0,0.06)';
+    for (let gx=0; gx<w; gx+=24){
+      ctx.fillRect(gx, h - groundHeight + 22, 12, 6);
+    }
+
+    // bird
+    drawBird(bird.x, bird.y, birdRadius, bird.angle);
+
+    // HUD
+    ctx.fillStyle = '#08324a';
+    ctx.font = '700 32px system-ui, Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText(score, w/2, 60);
+
+    // small highscore
+    ctx.font = '600 14px system-ui, Arial';
+    ctx.textAlign = 'right';
+    ctx.fillText('HS: ' + highScore, w - 12, 28);
+
+    // overlays
+    if (!running && !gameOver){
+      ctx.fillStyle = 'rgba(2,22,36,0.6)';
+      ctx.fillRect(24, h/2 - 80, w - 48, 140);
+      ctx.fillStyle = '#fff';
+      ctx.textAlign = 'center';
+      ctx.font = '700 20px system-ui, Arial';
+      ctx.fillText('Flappy Klon', w/2, h/2 - 40);
+      ctx.font = '500 14px system-ui, Arial';
+      ctx.fillText('Tıklayın/dokunun veya boşluk ile zıplayın', w/2, h/2 - 12);
+      ctx.fillText('Başlamak için tıklayın', w/2, h/2 + 8);
+      ctx.fillText('Skor kaydedilir', w/2, h/2 + 36);
+    }
+
+    if (gameOver){
+      ctx.fillStyle = 'rgba(0,0,0,0.6)';
+      ctx.fillRect(0, h/2 - 72, w, 160);
+      ctx.fillStyle = '#fff';
+      ctx.textAlign = 'center';
+      ctx.font = '800 34px system-ui, Arial';
+      ctx.fillText('Oyun Bitti', w/2, h/2 - 18);
+      ctx.font = '600 18px system-ui, Arial';
+      ctx.fillText('Skor: ' + score + '   •   En yüksek: ' + highScore, w/2, h/2 + 12);
+      ctx.font = '500 13px system-ui, Arial';
+      ctx.fillText('Yeniden başlatmak için Enter veya tıklayın', w/2, h/2 + 42);
+    }
+  }
+
+  function drawCloud(x,y,size){
+    ctx.beginPath();
+    ctx.ellipse(x, y, size*0.9, size*0.6, 0, 0, Math.PI*2);
+    ctx.ellipse(x+size*0.6, y+2, size*0.7, size*0.45, 0, 0, Math.PI*2);
+    ctx.ellipse(x-size*0.6, y+2, size*0.7, size*0.45, 0, 0, Math.PI*2);
+    ctx.fill();
+  }
+
+  function drawBird(x,y,r,angle){
+    ctx.save();
+    ctx.translate(x,y);
+    ctx.rotate(angle);
+    // body
+    ctx.fillStyle = '#ffdd57';
+    ctx.beginPath(); ctx.ellipse(0,0,r, r*0.78, 0, 0, Math.PI*2); ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.18)'; ctx.lineWidth = 2; ctx.stroke();
+    // wing
+    ctx.fillStyle = '#f4c542';
+    ctx.beginPath(); ctx.ellipse(-r*0.05, 2, r*0.45, r*0.25, -0.6, 0, Math.PI*2); ctx.fill();
+    // eye
+    ctx.fillStyle = '#000';
+    ctx.beginPath(); ctx.arc(r*0.3, -r*0.15, Math.max(1.8, r*0.16), 0, Math.PI*2); ctx.fill();
+    // beak
+    ctx.fillStyle = '#ff8f3b';
+    ctx.beginPath(); ctx.moveTo(r*0.9,0); ctx.lineTo(r*1.5,-r*0.35); ctx.lineTo(r*1.5,r*0.35); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+
+  // Main loop
+  function loop(){
+    update();
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  // Start the rendering loop (game waits for interaction)
+  reset();
+  loop();
+
+  // allow clicking overlay to restart when gameOver
+  canvas.addEventListener('click', () => {
+    if (gameOver) { start(); }
+  });
+
+})();
+</script>
+</body>
+</html>
